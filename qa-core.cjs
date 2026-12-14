@@ -1,0 +1,34 @@
+const fs=require('fs'),vm=require('vm'),assert=require('assert'),path=require('path');
+const html=fs.readFileSync(path.join(__dirname,'酚四类通关游戏_V3.1.html'),'utf8');
+let source=html.match(/<script>([\s\S]*?)<\/script>/)[1].split("$('sound').onclick=")[0].replace("(function(){'use strict';",'');
+const ctx={console,btoa,atob,escape,unescape,encodeURIComponent,decodeURIComponent,TextEncoder,performance:{now:()=>2000},window:{crypto:require('crypto').webcrypto},crypto:require('crypto').webcrypto,document:{},Date,Math,Number,Array,Object,JSON,Uint32Array,Promise,Error};
+vm.createContext(ctx);
+vm.runInContext(source+"\nglobalThis.testAPI={fresh,valid,fields,TASKS,STAGES,calculateScore,nextAction,cleared,observationsCorrect,allFilled,reportReady,exportData,summaryCode,detailCode,quickFormPayload,quickFormPayloadInfo,interpretQuickFormResponse,migrateV30,QUICKFORM_URL};",ctx);
+const api=ctx.testAPI,start=Date.now()-120000;ctx.state=api.fresh();const state=ctx.state,qf=[];let maxPayloadBytes=0;
+state.identity={className:'食品 1 班',name:'测试甲',number:'2026120101'};state.started=new Date(start).toISOString();state.sessionId='P31-ABC123-XYZ789';state.elapsedMs=5000;
+assert(api.valid(state),'registered state');assert(!api.reportReady());assert.equal(api.QUICKFORM_URL,'https://quickform.cn/api/kh4xzjqcxm');
+state.warm[0]=true;state.records[0].attempts=1;state.records[0].wrong=1;assert(api.valid(state),'formal wrong survives refresh');
+for(let i=0;i<api.TASKS.length;i++){
+ const t=api.TASKS[i],r=state.records[i];
+ if(i>0&&t.stage!==api.TASKS[i-1].stage){assert(api.cleared(t.stage-1),'prior stage clear');state.warm[t.stage]=true}
+ if(t.lab){let samples=t.samples.map(x=>x[0]);if(i%2)samples.reverse();for(const g of ['A','B']){const sample=samples[g==='A'?0:1];r.lab[g]={sample,run:{sample,observation:t.observations[sample]}}}assert(api.observationsCorrect(t,r.lab));const oldA=r.lab.A.run;r.lab.A.run=null;assert(!api.observationsCorrect(t,r.lab));assert(r.lab.B.run);r.lab.A.run=oldA;r.draft={};for(const f of api.fields(t,r))r.draft[f.key]=f.answer}
+ else{r.draft={};for(const f of t.steps)r.draft[f.key]=f.answer;r.confirmed=t.steps.filter(f=>f.confirm).map(f=>f.key);if(r.confirmed.length){const c=r.confirmed.pop();assert(!api.allFilled(t,r));r.confirmed.push(c)}}
+ assert(api.allFilled(t,r),'visible fields complete '+t.id);if(i===0){r.attempts=2;r.wrong=1}else{r.attempts=1;r.wrong=0}if(i===12){r.attempts=2;r.wrong=1}
+ r.snapshot={selected:JSON.parse(JSON.stringify(r.draft)),lab:t.lab?JSON.parse(JSON.stringify(r.lab)):null,at:new Date(start+1000+i*1000).toISOString()};
+ if(i===3){assert.equal(api.nextAction().kind,'practice');state.records[0].practiceAttempts=1;state.records[0].mastered=true}
+ if(i===12){assert.equal(api.calculateScore(),100);assert.equal(api.nextAction().kind,'practice');assert(!api.reportReady());r.practiceAttempts=1;r.mastered=true;state.ended=new Date(start+30000).toISOString()}
+ if(i===12){state.events=Array.from({length:120},(_,n)=>({seq:n+1,task:n%13,mode:n%5?'正式':'变式',type:n%3?'choice':'submit',detail:'合成轨迹 '+(n+1),value:'field=option'+(n%4),sec:n+1}));state.seq=120}
+ if([3,7,9,12].includes(i)){const stage=t.stage,p=api.quickFormPayload(stage),info=api.quickFormPayloadInfo(stage);assert.equal(p.protocol,'PHENQF31');assert.equal(p.submission_key,state.sessionId+'-S'+(stage+1));assert(/^[0-9A-F]{8}$/.test(p.payload_hash));assert(info.bytes<60000);maxPayloadBytes=Math.max(maxPayloadBytes,info.bytes);qf.push(JSON.parse(JSON.stringify(p)));state.quickForm.receipts['S'+(stage+1)]={status:stage===1?'queued':'success',at:Date.now()+stage,http:stage===1?202:200,hash:p.payload_hash,message:'测试回执',spoolId:''}}
+ assert(api.valid(state),'valid checkpoint '+t.id);
+}
+assert(api.reportReady());assert.equal(api.calculateScore(),100);assert.equal(Object.keys(state.quickForm.receipts).length,4);
+assert.equal(api.interpretQuickFormResponse(200,{success:true},'').queued,false);assert.equal(api.interpretQuickFormResponse(202,{queued:true},'').queued,true);assert.throws(()=>api.interpretQuickFormResponse(503,{message:'busy'},''));
+const exported=api.exportData(),code=api.summaryCode(),detail=api.detailCode();assert(code.startsWith('PHEN31.'));assert(detail.startsWith('PHEN31D.'));assert(!exported.includes('测试甲')&&!exported.includes('2026120101'));
+const teacherHtml=fs.readFileSync(path.join(__dirname,'酚四类通关游戏_V3.1_教师解析器.html'),'utf8');let teacherSource=teacherHtml.match(/<script>([\s\S]*?)<\/script>/)[1].split("$('parse').onclick=")[0].replace("(function(){'use strict';",'');
+const teacherCtx={console,atob,btoa,escape,unescape,encodeURIComponent,decodeURIComponent,Promise,Date,Math,Number,Array,Object,JSON,Error};vm.createContext(teacherCtx);vm.runInContext(teacherSource+'\nglobalThis.testTeacher={parseCSV,decodeCode,decodeDetail,mergeAll,parseQfSources,summaryRows};',teacherCtx);const teacher=teacherCtx.testTeacher;
+const rows=teacher.parseCSV(exported);assert(rows.every(r=>r.length===20),'CSV has 20 columns');assert.equal(teacher.decodeCode(code).score,100);assert.equal(teacher.decodeDetail(detail).score,100);
+const qfJson=JSON.stringify({submissions:qf.slice().reverse().concat([{submitted_at:new Date().toISOString(),data:qf[3]}]).map((d,i)=>d.data?d:{submitted_at:new Date(start+40000+i).toISOString(),data:d})});
+const merged=teacher.mergeAll([{name:'test.csv',text:exported},{name:'duplicate.csv',text:exported}],[code],[{name:'all.json',text:qfJson}]);assert.equal(merged.groups.length,1);assert.equal(merged.groups[0].score,100);assert.equal(merged.quickFormRecords,4);assert.equal(merged.warnings.length,0);assert.equal(Object.keys(merged.groups[0].events).length,120);assert(merged.groups[0].sources.QuickForm&&merged.groups[0].sources.CSV&&merged.groups[0].sources['摘要码']);
+const old=JSON.parse(JSON.stringify(state));old.schema='PHEN30-r1';old.sessionId='P30-OLD123-ABC';delete old.quickForm;const migrated=api.migrateV30(JSON.stringify(old));assert.equal(migrated.schema,'PHEN31-r1');assert.equal(Object.keys(migrated.quickForm.receipts).length,0);assert(api.valid(migrated));
+const altered=JSON.parse(JSON.stringify(state));altered.elapsedMs=200000;assert(!api.valid(altered),'elapsed bound');const tampered=JSON.parse(JSON.stringify(state));tampered.records[12].snapshot.selected.claim='U';assert(!api.valid(tampered),'snapshot answer');const premature=api.fresh();premature.identity={className:'A',name:'B',number:'1234567890'};premature.started=new Date(start).toISOString();premature.sessionId='P31-X-Y';premature.quickForm.receipts.S1={status:'success',at:Date.now(),http:200,hash:'12345678',message:'x',spoolId:''};ctx.state=premature;assert(!api.valid(premature),'receipt cannot precede stage completion');
+console.log('PASS student 13/13, 100 points, V3.0 migration, S1-S4 QuickForm payloads; teacher JSON/CSV/code merge and dedupe; max payload '+maxPayloadBytes+' bytes');
